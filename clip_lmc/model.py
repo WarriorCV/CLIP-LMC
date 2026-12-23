@@ -158,9 +158,7 @@ class PairModel(nn.Module):
         anchors = F.normalize(self.selected(views, ids), dim=-1)
         return torch.stack([eq12_compactness(a) for a in anchors]).mean()
 
-    def ablation_losses(self, views, ids, rows, cfg, weight):
-        """Normalize the original two-branch R by actual sample count. The P switch controls both prototype losses."""
-
+    def losses(self, views, ids, rows, weight):
         head = self.head
         z = [enc(augment(x[rows])) for x, enc in zip(views, self.encoders)]
         attention, samples, protos = [], [], []
@@ -168,21 +166,20 @@ class PairModel(nn.Module):
             rep = head.rep(F.normalize(standard(raw)))
             h, p, a = head.cross[j](rep, F.normalize(self.centers[j]), attention=True)
             attention.append(regularizer(a, 0.02))
-            if "S" in cfg.ablation:
-                samples.append(head.sample_projector(head.out(h)))
+            samples.append(head.sample_projector(head.out(h)))
             protos.append(p)
         raw_reg = torch.stack(attention).mean()
         reg = raw_reg * (1.0 / len(rows))
         if not hasattr(self, "first_regularizer"):
             self.first_regularizer = (len(rows), raw_reg.detach(), reg.detach())
         zero = reg.new_zeros(())
-        sample = instance_loss(*samples) if samples else zero
+        sample = instance_loss(*samples)
         proto = (
             prototype_loss(protos[0], protos[1])
             if weight
             else zero
         )
-        compact = self.compactness(views, ids) if cfg.p2_enabled else zero
+        compact = self.compactness(views, ids)
         return sample, proto, compact, reg
 
     @torch.no_grad()

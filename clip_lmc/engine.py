@@ -3,6 +3,7 @@
 import json
 import platform
 from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import scipy
@@ -43,7 +44,7 @@ def reconstruct(encoder, x, cfg):
     return history.tolist()
 
 
-def train_pair(model, views, ids, cfg, stage, out, initial_path):
+def train_pair(model, views, ids, cfg, stage):
     mse = reconstruct(model.encoders[1], views[1], cfg) if stage == 3 else []
     model.train()
     opt = torch.optim.Adam(
@@ -54,23 +55,13 @@ def train_pair(model, views, ids, cfg, stage, out, initial_path):
     # The first encoder and calibrated centers stay frozen on Oxford.
     initial = model.calibrate(views, ids)
     model.centers.requires_grad_(False)
-    if stage == 2:
-        if initial_path is not None:
-            state = torch.load(initial_path, map_location=ids.device, weights_only=True)
-            for key, value in model.state_dict().items():
-                if not torch.equal(value, state[key]):
-                    raise ValueError(f"Initial snapshot disagrees with this seed at {key}")
-            model.load_state_dict(state, strict=True)
-        torch.save(model.state_dict(), out / "initial.pt")
 
     for epoch in range(cfg.epochs):
         weight = cfg.weight(epoch)
         parts = batches(len(views[0]), cfg.batch_size, ids.device)
         sums = views[0].new_zeros(4)
         for rows in parts:
-            sample, proto, compact, reg = model.ablation_losses(
-                views, ids, rows, cfg, weight
-            )
+            sample, proto, compact, reg = model.losses(views, ids, rows, weight)
             loss = sample + weight * proto + cfg.beta * compact + reg
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -122,10 +113,14 @@ def readout(model, views, seed):
     return labels, fused, protos.cpu().numpy()
 
 
-def run(cfg, out, device, *, weights=None, initial=None):
+def run(cfg, out, device, *, train=False):
     """Write predictions and their digest before any scoring code sees them."""
-    if weights is not None and initial is not None:
-        raise ValueError("Choose either training or checkpoint evaluation")
+    if not train:
+        weights = Path(__file__).resolve().parents[1] / "weights"
+        for line in (weights / "SHA256SUMS").read_text().splitlines():
+            digest, name = line.split()
+            if sha256(weights / name) != digest:
+                raise ValueError(f"Checkpoint checksum mismatch for {name}")
     out.mkdir(parents=True, exist_ok=False)
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
@@ -144,15 +139,15 @@ def run(cfg, out, device, *, weights=None, initial=None):
         model = PairModel([x.size(1) for x in views], K, stage, cfg, previous).to(device)
         previous = None
         file = f"V{stage}.pt"
-        if weights is None:
-            centers, record = train_pair(model, views, ids, cfg, stage, out, initial)
+        if train:
+            centers, record = train_pair(model, views, ids, cfg, stage)
         else:
             state = torch.load(weights / file, map_location=device, weights_only=True)
             model.load_state_dict(state, strict=True)
             centers = model.centers.detach().cpu().numpy()
             record = dict(view=f"X{stage}", checkpoint_sha256=sha256(weights / file))
         labels, fused, prototypes = readout(model, views, cfg.seed)
-        if weights is None:
+        if train:
             torch.save(model.state_dict(), out / file)
         outputs.append(dict(p=labels, initial=centers, calibrated=centers, prototypes=prototypes))
         records.append(record)
@@ -165,7 +160,7 @@ def run(cfg, out, device, *, weights=None, initial=None):
         arrays = {key: np.stack([a[key] for a in outputs]) for key in outputs[0]}
         np.savez_compressed(f, ids=ids.cpu().numpy(), **arrays)
     meta = dict(
-        mode="evaluate" if weights else "train",
+        mode="train" if train else "evaluate",
         order=["V2", "V3"],
         config=asdict(cfg),
         n=ROWS,
