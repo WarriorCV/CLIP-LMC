@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "Please cite the article below if you use this implementation."
+title: "CLIP-LMC for Oxford"
+type: software
+authors:
+  - family-names: Ouyang
+    given-names: Shen
+repository-code: "https://github.com/WarriorCV/CLIP-LMC"
+version: "1.0.0"
+preferred-citation:
+  type: article
+  title: "CLIP-Driven Lifelong multi-view clustering"
+  authors:
+    - family-names: Ouyang
+      given-names: Shen
+    - family-names: Yuan
+      given-names: Honglin
+    - family-names: Wang
+      given-names: Dongliang
+    - family-names: Sun
+      given-names: Yuan
+    - family-names: Ren
+      given-names: Zhenwen
+    - family-names: Li
+      given-names: Xingfeng
+  journal: "Pattern Recognition"
+  volume: 178
+  year: 2026
+  start: 113425
+  doi: "10.1016/j.patcog.2026.113425"
